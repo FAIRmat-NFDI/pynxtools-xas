@@ -15,6 +15,7 @@ from pynxtools.dataconverter.readers.parsers.versioning import (
     VersionRange,
     VersionTuple,
     format_version,
+    format_version_ranges,
     is_version_supported,
 )
 
@@ -102,16 +103,7 @@ class _Parser(ABC):
         file_name = path.name
         version_str = format_version(version) if version is not None else "<unknown>"
 
-        ranges: list[str] = []
-        for lower, upper in cls.supported_versions:
-            lower_str = format_version(lower)
-            if upper is None:
-                ranges.append(f">= {lower_str}")
-            else:
-                upper_str = format_version(upper)
-                ranges.append(f"{lower_str} – {upper_str}")
-
-        supported_str = ", ".join(ranges) if ranges else "<none>"
+        supported_str = format_version_ranges(cls.supported_versions)
 
         if version is None:
             return (
