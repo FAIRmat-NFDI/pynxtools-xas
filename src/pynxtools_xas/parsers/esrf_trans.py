@@ -13,12 +13,13 @@ The whole subtree is flattened regardless — the unused channels are simply
 never referenced by the config.
 """
 
-from pathlib import Path
 from typing import Any, ClassVar
 from zoneinfo import ZoneInfo
 
 import h5py
 import numpy as np
+from pynxtools.dataconverter.readers.parsers.parsed_data import ParsedData
+from pynxtools.dataconverter.readers.parsers.probe import FileProbe
 
 from pynxtools_xas.parsers.base import ParsedSpectrum, VendorType, _XASParser
 from pynxtools_xas.parsers.datetime_utils import parse_datetime
@@ -47,9 +48,10 @@ class EsrfTransParser(_XASParser):
         "iref_data": "instrument/I2/data",
     }
 
-    def matches_file(self, file: Path) -> bool:
+    @classmethod
+    def matches_file(cls, probe: FileProbe) -> bool:
         try:
-            with h5py.File(file, "r") as h5_file:
+            with h5py.File(probe.path, "r") as h5_file:
                 return any(
                     isinstance(group, h5py.Group) and "instrument/ExafsElement" in group
                     for group in h5_file.values()
@@ -57,8 +59,8 @@ class EsrfTransParser(_XASParser):
         except Exception:
             return False
 
-    def _parse(self, file: Path, **kwargs: Any) -> None:
-        with h5py.File(file, "r") as h5_file:
+    def _parse(self, probe: FileProbe, **options: Any) -> dict[str, ParsedData]:
+        with h5py.File(probe.path, "r") as h5_file:
             for group_name, group in h5_file.items():
                 if (
                     not isinstance(group, h5py.Group)
@@ -82,3 +84,4 @@ class EsrfTransParser(_XASParser):
                     intensity=intensity,
                     metadata=metadata,
                 )
+        return self._data
