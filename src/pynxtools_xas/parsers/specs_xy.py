@@ -13,10 +13,13 @@ energy/intensity shape XAS entries need.
 """
 
 import re
-from pathlib import Path
+from dataclasses import dataclass
 from typing import Any, ClassVar
 
 import numpy as np
+from pynxtools.dataconverter.readers.parsers.file_parser import FileParser
+from pynxtools.dataconverter.readers.parsers.parsed_data import ParsedData
+from pynxtools.dataconverter.readers.parsers.probe import FileProbe
 from pynxtools_xps.parsers.base import ParsedSpectrum as _XPSParsedSpectrum
 from pynxtools_xps.parsers.specs.xy.parser import SPECSXYParser as _XPSSpecsXYParser
 
@@ -83,20 +86,40 @@ def _to_xas_spectrum(spectrum: _XPSParsedSpectrum) -> ParsedSpectrum:
     )
 
 
+@dataclass
+class XYOptions:
+    """The options of the XY parser. The XY parser of pynxtools-xps uses them."""
+
+    # The text that starts a comment line.
+    commentprefix: str = "#"
+    # The number of header lines in each data block.
+    n_headerlines: int = 14
+
+
 class SpecsXYParser(_XASParser):
     """Parser for XAS spectra in SpecsLab Prodigy XY export format."""
 
     config_file: ClassVar[str] = "config_specs_xy.json"
     supported_vendor: ClassVar[VendorType | None] = "specs"
     supported_file_extensions: ClassVar[tuple[str, ...]] = (".xy",)
+    options_schema = XYOptions
 
-    def matches_file(self, file: Path) -> bool:
-        return _XPSSpecsXYParser().matches_file(file)
+    @classmethod
+    def matches_file(cls, probe: FileProbe) -> bool:
+        # The first line of the file is like
+        # "# Created by:        SpecsLab Prodigy, Version 4.64.1-r88350".
+        first_line = (probe.text_head or "").partition("\n")[0]
+        return first_line.startswith("# Created by:") and "SpecsLab" in first_line
 
-    def _parse(self, file: Path, **kwargs: Any) -> None:
+    def _parse(self, probe: FileProbe, **options: Any) -> dict[str, ParsedData]:
         xps_parser = _XPSSpecsXYParser()
-        xps_parser.parse(file, **kwargs)
+        if isinstance(xps_parser, FileParser):
+            xps_parser.parse(probe, **options)
+        else:
+            # pynxtools-xps 0.6 and older read a path instead of a FileProbe.
+            xps_parser.parse(probe.path, **options)
         self._data = {
             _sanitize_entry_name(entry_name): _to_xas_spectrum(spectrum)
             for entry_name, spectrum in xps_parser.data.items()
         }
+        return self._data

@@ -16,9 +16,11 @@ NEXAFS
 Pielsticker
 SPECSXY
 XANES
+allclose
 beamline
 beamlines
 caplog
+commentprefix
 dataconverter
 enmono
 enmonound
@@ -26,6 +28,7 @@ esrf
 exafs
 fluo
 hardlinks
+headerlines
 idet
 iref
 itrans

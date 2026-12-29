@@ -3,325 +3,75 @@
 # This file is part of pynxtools-xas.
 #
 # SPDX-License-Identifier: Apache-2.0
-"""Base classes and typed intermediate representation for XAS parsers."""
+"""Base classes for the XAS parsers and the spectrum they return."""
 
-from abc import ABC, abstractmethod
-from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any, ClassVar, Literal
 
 import numpy as np
-from pynxtools.dataconverter.readers.parsers.versioning import (
-    VersionRange,
-    VersionTuple,
-    format_version,
-    format_version_ranges,
-    is_version_supported,
-)
+from pynxtools.dataconverter.readers.parsers.file_parser import FileParser
+from pynxtools.dataconverter.readers.parsers.parsed_data import ParsedData
 
 VendorType = Literal["specs", "esrf", "oscars", "myspot", "various"]
 
 
-@dataclass
-class ParsedSpectrum:
-    """Intermediate representation for one XAS spectrum.
+class ParsedSpectrum(ParsedData):
+    """
+    One XAS spectrum, as a ``ParsedData`` of pynxtools.
 
-    Parsers return ``dict[str, ParsedSpectrum]`` where keys are NeXus entry
-    names.
+    The arrays are kept in ``data`` under fixed names, so the config files
+    can read them with ``@data:energy``, ``@data:intensity`` and
+    ``@data:intensity_errors``. The metadata is read with ``@attrs:<key>``.
+    """
+
+    def __init__(
+        self,
+        energy: np.ndarray,
+        intensity: np.ndarray,
+        intensity_errors: np.ndarray | None = None,
+        metadata: dict[str, Any] | None = None,
+    ) -> None:
+        data = {"energy": energy, "intensity": intensity}
+        # Only spectra with several scans have errors.
+        if intensity_errors is not None:
+            data["intensity_errors"] = intensity_errors
+        super().__init__(data=data, metadata=metadata or {})
+
+    def __repr__(self) -> str:
+        size = self.data["energy"].size
+        lines = [f"ParsedSpectrum with {size} points"]
+        lines.append(f"  metadata ({len(self.metadata)} keys):")
+        for key, value in sorted(self.metadata.items()):
+            text = str(value)
+            if len(text) > 60:
+                text = text[:57] + "..."
+            lines.append(f"    {key:<50}  {text}")
+        return "\n".join(lines)
+
+
+class _XASParser(FileParser):
+    """
+    The base class of the XAS parsers.
+
+    pynxtools checks the file extension and calls ``matches_file`` to find
+    the parser for a file. Then ``_parse`` reads the file and returns one
+    ``ParsedSpectrum`` per scan, by entry name.
 
     Attributes:
-        energy: 1D energy axis, shape ``(nEnergy,)``.
-        intensity: 1D intensity values, same shape as ``energy``.
-        intensity_errors: Optional per-point errors, same shape as ``energy``.
-        metadata: Flat key-value metadata for ``@attrs:`` lookups in config
-            files.
-    """
-
-    energy: np.ndarray
-    intensity: np.ndarray
-    intensity_errors: np.ndarray | None = None
-    metadata: dict[str, Any] = field(default_factory=dict)
-
-    def __repr__(self) -> str:
-        n = self.energy.size if self.energy is not None else 0
-        lines = ["ParsedSpectrum", f"  energy:    ({n},)", f"  intensity: ({n},)"]
-        lines.append(f"  metadata ({len(self.metadata)} keys):")
-        for k, v in sorted(self.metadata.items()):
-            v_str = str(v)
-            if len(v_str) > 60:
-                v_str = v_str[:57] + "..."
-            lines.append(f"    {k:<50}  {v_str}")
-        return "\n".join(lines)
-
-
-class _Parser(ABC):
-    """
-    Abstract base class for all XAS file parsers.
-
-    Subclasses define the structural and semantic rules required to
-    identify and parse a specific XAS file format variant.
-
-    Class Variables:
-        supported_vendor: String of supported instrument/facility vendor.
-        supported_file_extensions: Tuple of supported file extensions
-            (e.g., (".xy", ".xdi")).
-        supported_versions: Tuple of supported version ranges (half-open
-            intervals). If empty, all files are accepted regardless of
-            whether they carry a version. If non-empty, only files whose
-            detected version falls within one of the declared ranges are
-            accepted; files without a version are implicitly rejected.
-
-    ``supported_file_extensions`` must be set by subclasses.
-    ``supported_versions`` can be optionally set for version-aware parsers.
-
-    Subclasses must implement:
-        - matches_file()
-        - _parse()
-    """
-
-    supported_vendor: ClassVar[VendorType | None] = None
-    supported_file_extensions: ClassVar[tuple[str, ...]] = ()
-    supported_versions: ClassVar[tuple[VersionRange, ...]] = ()
-
-    @classmethod
-    def file_ext_err_msg(cls, file: Path) -> str:
-        suffix = file.suffix or "<no extension>"
-        allowed = ", ".join(cls.supported_file_extensions) or "<none>"
-
-        return (
-            f"Cannot process file '{file.name}' (detected extension: '{suffix}'). "
-            f"{cls.__name__} supports only the following file extensions: {allowed}."
-        )
-
-    @classmethod
-    def file_version_err_msg(
-        cls,
-        file: str | Path,
-        version: VersionTuple | None,
-    ) -> str:
-        path = Path(file)
-        file_name = path.name
-        version_str = format_version(version) if version is not None else "<unknown>"
-
-        supported_str = format_version_ranges(cls.supported_versions)
-
-        if version is None:
-            return (
-                f"File '{file_name}' does not specify a version, "
-                f"but {cls.__name__} requires one. "
-                f"Supported versions: {supported_str}."
-            )
-
-        return (
-            f"File '{file_name}' has version {version_str}, which is not supported "
-            f"by {cls.__name__}. Supported versions: {supported_str}."
-        )
-
-    @classmethod
-    def matches_file_warning(cls, file: str | Path) -> str:
-        path = Path(file)
-        file_name = path.name
-
-        return (
-            f"File '{file_name}' does not match the expected format for {cls.__name__}."
-        )
-
-    @classmethod
-    def is_extension_supported(cls, file: Path) -> bool:
-        suffix = file.suffix.lower()
-        return any(suffix == ext.lower() for ext in cls.supported_file_extensions)
-
-    @classmethod
-    def is_version_supported(
-        cls,
-        version: VersionTuple | None,
-    ) -> bool:
-        return is_version_supported(version, cls.supported_versions)
-
-    @classmethod
-    def is_mainfile(cls, file: str | Path) -> bool:
-        """
-        Check whether this parser supports the given file.
-
-        This performs extension and structural validation
-        without raising exceptions.
-
-        Args:
-            file: Path to the candidate file.
-
-        Returns:
-            True if the file can be parsed by this class, otherwise False.
-        """
-        return cls.match_failure_reason(file) is None
-
-    @classmethod
-    def match_failure_reason(cls, file: str | Path) -> str | None:
-        """
-        Explain why this parser rejects *file*, without raising.
-
-        Used for on-demand diagnostics once every registered parser has
-        rejected a file — `is_mainfile` itself must stay silent, since it
-        is probed speculatively against each candidate parser and a
-        negative result there is the expected outcome for all but one.
-
-        Args:
-            file: Path to the candidate file.
-
-        Returns:
-            The rejection reason, or None if this parser matches the file.
-        """
-        try:
-            parser = cls()
-            parser._is_mainfile(Path(file))
-            return None
-        except ValueError as error:
-            return str(error)
-
-    def __init__(self) -> None:
-        self.file: Path
-        self._data: dict[str, ParsedSpectrum] = {}
-
-    def __repr__(self) -> str:
-        try:
-            file_str = f"{self.file.name}"
-        except AttributeError:
-            file_str = ""
-        n = len(self._data)
-        lines = [f"{self.__class__.__name__}"]
-        lines.append(f"File name: {file_str}")
-        lines.append(f"Number of parsed entries: {n}")
-        lines.append("Entries:")
-        for entry_name in self._data:
-            lines.append(f"    '{entry_name}'")
-        return "\n".join(lines)
-
-    @property
-    def data(self) -> dict[str, ParsedSpectrum]:
-        """Parsed spectra keyed by NeXus entry name."""
-        return self._data
-
-    def _is_mainfile(self, file: Path) -> None:
-        """
-        Check whether this parser supports the given file.
-
-        This performs extension, version, and structural validation
-        and raises exceptions.
-
-        Args:
-            file: Path to the candidate file.
-        """
-        if not self.is_extension_supported(file):
-            raise ValueError(self.file_ext_err_msg(file))
-
-        version = self.detect_version(file)
-
-        if not self.is_version_supported(version):
-            raise ValueError(self.file_version_err_msg(file, version))
-
-        if not self.matches_file(file):
-            raise ValueError(self.matches_file_warning(file))
-
-    def detect_version(self, file: Path) -> VersionTuple | None:
-        """
-        Detect the version of the given file.
-
-        This method may be overridden by subclasses that extract
-        version information from file headers or metadata.
-
-        Args:
-            file: Path to the file.
-
-        Returns:
-            A version tuple (e.g., (4, 63, 1)) if detected, otherwise None.
-        """
-        return None
-
-    @abstractmethod
-    def matches_file(self, file: Path) -> bool:
-        """
-        Return True if the file structurally matches this parser's format.
-
-        Implementations must perform positive identification — not just
-        extension checks or negative exclusions. The check should be fast
-        (read at most a few KB), and always catch all exceptions and return
-        False rather than propagating them.
-
-        Args:
-            file: Path to the candidate file.
-
-        Returns:
-            True if the file matches this parser's format, otherwise False.
-        """
-
-    def parse(self, file: str | Path, **kwargs) -> None:
-        """
-        Parse the given file and populate the parser's data attribute.
-
-        After parsing, stamp file provenance into every spectrum's metadata.
-
-        Args:
-            file: Path to the file to parse.
-            **kwargs: Additional parser-specific keyword arguments.
-
-        Raises:
-            ValueError: If the file is not supported by this parser.
-        """
-        file = Path(file)
-        self.file = file
-        self._is_mainfile(file)
-        self._parse(file, **kwargs)
-        for spectrum in self._data.values():
-            spectrum.metadata["File"] = str(self.file)
-            spectrum.metadata["file_ext"] = self.file.suffix
-
-    @abstractmethod
-    def _parse(self, file: Path, **kwargs) -> None:
-        """
-        Perform the actual parsing implementation.
-
-        Subclasses must implement this method to extract structured
-        data from the validated file and populate ``self._data``.
-
-        Args:
-            file: Path to the validated file.
-            **kwargs: Additional parser-specific options.
-        """
-        ...
-
-
-class _XASParser(_Parser):
-    """Abstract base class for all XAS file parsers.
-
-    Subclasses define the structural and semantic rules required to identify
-    and parse a specific XAS file format variant.
-
-    Subclasses must set ``config_file`` and implement ``_parse()``, which
-    should populate ``self._data`` — a ``dict[str, ParsedSpectrum]``
-    mapping NeXus entry names to typed spectral data.
-
-    The ``data`` property exposes this mapping to ``XASReader``.
-    File provenance (``File``, ``file_ext``) is stamped into every spectrum's
-    metadata by ``parse()`` immediately after parsing completes.
+        config_file: The name of the config file in the ``config`` folder
+            that maps the spectra of this parser to NeXus.
+        metadata_field_map: Short metadata names that the config files use,
+            each with the key in the file where its value is.
     """
 
     config_file: ClassVar[str] = ""
-    _metadata_exclude_keys: ClassVar[frozenset[str]] = frozenset()
-
-    # Maps canonical metadata keys (the ones config_xas_trans.json /
-    # config_specs_xy.json address via "@attrs:") to this parser's own raw
-    # flattened keys. Subclasses set this; entries whose raw key is absent
-    # from *metadata* simply alias to None.
+    supported_vendor: ClassVar[VendorType | None] = None
     metadata_field_map: ClassVar[dict[str, str]] = {}
 
-    def __init__(self) -> None:
-        super().__init__()
-
-    def _filter_metadata(self, raw: dict[str, Any]) -> dict[str, Any]:
-        """Return *raw* with all ``_metadata_exclude_keys`` removed."""
-        return {k: v for k, v in raw.items() if k not in self._metadata_exclude_keys}
-
     def map_metadata_fields(self, metadata: dict[str, Any]) -> None:
-        """Add ``metadata_field_map`` keys to *metadata* (in place), aliasing
-        each to the value at its mapped raw key."""
-        for canonical_key, raw_key in self.metadata_field_map.items():
-            metadata[canonical_key] = metadata.get(raw_key)
+        """Add the short names of ``metadata_field_map`` to ``metadata``.
+
+        Each short name gets the value of its key in the file, or None if the
+        file does not have that key.
+        """
+        for short_name, file_key in self.metadata_field_map.items():
+            metadata[short_name] = metadata.get(file_key)

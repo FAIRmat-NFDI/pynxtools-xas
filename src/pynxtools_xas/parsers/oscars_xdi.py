@@ -12,12 +12,13 @@ pre-mapped intermediate, not a raw beamline dump, so parsing is a flatten of
 each group's subtree rather than vendor-specific extraction logic.
 """
 
-from pathlib import Path
 from typing import Any, ClassVar
 from zoneinfo import ZoneInfo
 
 import h5py
 import numpy as np
+from pynxtools.dataconverter.readers.parsers.parsed_data import ParsedData
+from pynxtools.dataconverter.readers.parsers.probe import FileProbe
 
 from pynxtools_xas.parsers.base import ParsedSpectrum, VendorType, _XASParser
 from pynxtools_xas.parsers.datetime_utils import parse_datetime
@@ -52,9 +53,10 @@ class OscarsXdiParser(_XASParser):
         "process_notes": "process/notes/data",
     }
 
-    def matches_file(self, file: Path) -> bool:
+    @classmethod
+    def matches_file(cls, probe: FileProbe) -> bool:
         try:
-            with h5py.File(file, "r") as h5_file:
+            with h5py.File(probe.path, "r") as h5_file:
                 return any(
                     isinstance(group, h5py.Group) and "computed_mu" in group
                     for group in h5_file.values()
@@ -62,8 +64,8 @@ class OscarsXdiParser(_XASParser):
         except Exception:
             return False
 
-    def _parse(self, file: Path, **kwargs: Any) -> None:
-        with h5py.File(file, "r") as h5_file:
+    def _parse(self, probe: FileProbe, **options: Any) -> dict[str, ParsedData]:
+        with h5py.File(probe.path, "r") as h5_file:
             for group_name, group in h5_file.items():
                 if not isinstance(group, h5py.Group) or "computed_mu" not in group:
                     continue
@@ -83,6 +85,7 @@ class OscarsXdiParser(_XASParser):
                     start_time, tzinfo=_APS_TIMEZONE
                 )
             self.map_metadata_fields(spectrum.metadata)
+        return self._data
 
     def _fill_missing_edge_energies(self) -> None:
         """Backfill a missing ``scan/edge_energy`` from a sibling entry.

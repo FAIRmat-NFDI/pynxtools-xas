@@ -2,7 +2,9 @@
 
 Here you can learn which measurement setups and file formats `pynxtools-xas` currently supports, and which NeXus application definition each maps to.
 
-The reader picks a parser by **inspecting each file's content** (not just its extension): several formats share the `.h5` extension, so each parser declares a match rule and the reader dispatches to the one that recognizes the file. Each parser also selects the NeXus application definition and conversion config it targets.
+Several of the supported formats are HDF5 files with the same `.h5` extension, so the file name alone does not tell which format a file has. For this reason, pynxtools **looks at the content of each file**: every parser checks whether the file has the structure of its own format, and exactly one parser must accept the file. If no parser accepts a file, the conversion stops with an error that explains, for each parser, why it did not accept the file. If you would rather skip such files, add `--skip-unsupported` to the command. The conversion then goes on and only gives a warning for each skipped file.
+
+Each parser comes with its own config file, which describes how its data is written into the NeXus application definition listed in the table below. If you give your own config file with `-c`, it is used instead. Because one conversion can use only one config file, files that need different config files cannot be converted together. For example, convert an `.xy` file and an ESRF `.h5` file in two separate runs, or give one config file for both with `-c`.
 
 | Source | File | NeXus definition | Notes |
 |---|---|---|---|
@@ -31,3 +33,19 @@ user@box:~$ pynx convert "LUCNJH18_poi28997_35602.h5" --reader xas --nxdl NXxas 
 ```
 
 An ELN file (`.yaml`/`.yml`) can be supplied alongside the data file to provide metadata that the raw file does not carry (e.g. sample, element, edge for the mySpot scans).
+
+## Parser options
+
+Some SPECS XY files are written in a slightly different way, for example with another comment character or with more header lines. For such files, the SPECS XY parser has two options. The option `commentprefix` sets the text at the start of each comment line, which is `#` by default. The option `n_headerlines` sets the number of header lines in each data block, which is `14` by default.
+
+You can set these options in the `parser-options` section of a params file:
+
+```yaml
+dataconverter:
+  reader: xas
+  nxdl: NXxas
+  parser-options:
+    n_headerlines: 14
+```
+
+On the command line, you give the same option with `--parser-option`, for example `--parser-option n_headerlines=14`.
